@@ -226,7 +226,9 @@ def test_ttm_forecaster_different_col_names(TTMforecaster, ts_data):
 
 def test_ttm_forecaster_loads_decomp_model():
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    TTMforecaster = TinyTimeMixerDataFramePipelineForecaster(model_revision="512-30-dec-90-r3", device=device)
+    TTMforecaster = TinyTimeMixerDataFramePipelineForecaster(
+        model_checkpoint="ibm-granite/granite-timeseries-ttm-r3", model_revision="512-30-dec-90-r3", device=device
+    )
     assert isinstance(TTMforecaster.model, TinyTimeMixerForDecomposedPrediction)
 
 
@@ -234,7 +236,9 @@ def test_ttm_issue558examples():
     t = pd.date_range("2026-01-01", periods=512, freq="30min", tz="UTC")
     df = pd.DataFrame({"timestamp": t, "y": -9 + 0.4 * np.sin(np.arange(512) * 2 * np.pi / 48)})
 
-    TTMforecaster768 = TinyTimeMixerDataFramePipelineForecaster(model_revision="768-48-dec-512-r3", device="cpu")
+    TTMforecaster768 = TinyTimeMixerDataFramePipelineForecaster(
+        model_checkpoint="ibm-granite/granite-timeseries-ttm-r3", model_revision="768-48-dec-512-r3", device="cpu"
+    )
 
     with pytest.warns(UserWarning, match="NA"):
         r = TTMforecaster768(
@@ -248,7 +252,9 @@ def test_ttm_issue558examples():
     )
     assert isinstance(r156, pd.DataFrame)
 
-    TTMforecaster512 = TinyTimeMixerDataFramePipelineForecaster(model_revision="512-30-dec-90-r3", device="cpu")
+    TTMforecaster512 = TinyTimeMixerDataFramePipelineForecaster(
+        model_checkpoint="ibm-granite/granite-timeseries-ttm-r3", model_revision="512-30-dec-90-r3", device="cpu"
+    )
     r512 = TTMforecaster512(
         df, target_columns=["y"], timestamp_column="timestamp", context_length=512, prediction_length=1
     )
@@ -319,3 +325,97 @@ def test_ttm_nans():
         forecaster.forecast_for_ensemble(
             df, target_columns=["y"], timestamp_column="timestamp", context_length=512, prediction_length=1
         )
+
+
+class TestTTMscenarios:
+    """Test various init and inference scenarios of TTM forecaster."""
+
+    def _data(self, N=1000):
+        t = pd.date_range("2026-01-01", periods=N, freq="30min")
+        df = pd.DataFrame({"ts": t, "y": -9 + 0.4 * np.sin(np.arange(N) * 2 * np.pi / 48)})
+        return df
+
+    def test_default_release(self):
+        """Default forecaster uses dynamic model selection."""
+        TTMf = TinyTimeMixerDataFramePipelineForecaster()
+        result = TTMf.forecast_in_forecast_result(self._data(N=1000), "ts", ["y"], prediction_length=20)
+        assert result.success
+        result2 = TTMf.forecast_in_forecast_result(self._data(N=1100), "ts", ["y"], prediction_length=90)
+        assert result.metadata["model_revision"] != result2.metadata["model_revision"], "model revision should change."
+
+    def test_r3checkpoint(self):
+        """Passing a checkpoint results in a fixed model"""
+        TTMf = TinyTimeMixerDataFramePipelineForecaster(model_checkpoint="ibm-granite/granite-timeseries-ttm-r3")
+        result = TTMf.forecast_in_forecast_result(self._data(N=1000), "ts", ["y"], prediction_length=20)
+        assert result.success
+        result2 = TTMf.forecast_in_forecast_result(self._data(N=1100), "ts", ["y"], prediction_length=90)
+        assert (
+            result.metadata["model_revision"] == result2.metadata["model_revision"]
+        ), "model revision should *not* change."
+
+    def test_revision_only(self):
+        """Passing a revision also results in a fixed model"""
+        TTMf = TinyTimeMixerDataFramePipelineForecaster(model_revision="52-16-dec-52-r3")
+        result = TTMf.forecast_in_forecast_result(self._data(N=60), "ts", ["y"], prediction_length=7)
+        assert result.success
+        result2 = TTMf.forecast_in_forecast_result(self._data(N=1100), "ts", ["y"], prediction_length=90)
+        assert (
+            result.metadata["model_revision"] == result2.metadata["model_revision"]
+        ), "model revision should *not* change."
+
+    def test_checkpoint_and_revision(self):
+        """Accepts checkpoint and revision for fixing a model."""
+        TTMf = TinyTimeMixerDataFramePipelineForecaster(
+            model_checkpoint="ibm-granite/granite-timeseries-ttm-r3", model_revision="52-16-dec-52-r3"
+        )
+        result = TTMf.forecast_in_forecast_result(self._data(N=1000), "ts", ["y"], prediction_length=20)
+        assert result.success
+        result2 = TTMf.forecast_in_forecast_result(self._data(N=1100), "ts", ["y"], prediction_length=90)
+        assert (
+            result.metadata["model_revision"] == result2.metadata["model_revision"]
+        ), "model revision should *not* change."
+
+    def test_rel3(self):
+        """Init with a release gives dynamic selection."""
+        TTMf = TinyTimeMixerDataFramePipelineForecaster(ttm_release="r3")
+        result = TTMf.forecast_in_forecast_result(self._data(N=600), "ts", ["y"], prediction_length=90)
+        assert result.success
+        result2 = TTMf.forecast_in_forecast_result(self._data(N=1100), "ts", ["y"], prediction_length=90)
+        assert result.metadata["model_revision"] != result2.metadata["model_revision"], "model revision should change."
+
+    def test_r2main(self):
+        TTMf = TinyTimeMixerDataFramePipelineForecaster(model_checkpoint="ibm-granite/granite-timeseries-ttm-r2")
+        result = TTMf.forecast_in_forecast_result(self._data(N=1000), "ts", ["y"], prediction_length=20)
+        assert result.success
+        result2 = TTMf.forecast_in_forecast_result(self._data(N=4100), "ts", ["y"], prediction_length=90)
+        assert (
+            result.metadata["model_revision"] == result2.metadata["model_revision"]
+        ), "model revision should *not* change."
+
+    def test_r2dynamic(self):
+        """Init with a release gives dynamic selection."""
+        TTMf = TinyTimeMixerDataFramePipelineForecaster(ttm_release="r2")
+        result = TTMf.forecast_in_forecast_result(self._data(N=1000), "ts", ["y"], prediction_length=20)
+        assert result.success
+        result2 = TTMf.forecast_in_forecast_result(self._data(N=5000), "ts", ["y"], prediction_length=90)
+        assert result2.success
+        assert result.metadata["model_revision"] != result2.metadata["model_revision"], "model revision should change."
+
+    def test_r1main(self):
+        """release 1 works"""
+        TTMf = TinyTimeMixerDataFramePipelineForecaster(model_checkpoint="ibm-granite/granite-timeseries-ttm-r1")
+        result = TTMf.forecast_in_forecast_result(self._data(N=1000), "ts", ["y"], prediction_length=20)
+        assert result.success
+        result2 = TTMf.forecast_in_forecast_result(self._data(N=2000), "ts", ["y"], prediction_length=90)
+        assert (
+            result.metadata["model_revision"] == result2.metadata["model_revision"]
+        ), "model revision should *not* change."
+
+    def test_r1dynamic(self):
+        """Dynamic revision selection for r1"""
+        TTMf = TinyTimeMixerDataFramePipelineForecaster(ttm_release="r1")
+        result = TTMf.forecast_in_forecast_result(self._data(N=1000), "ts", ["y"], prediction_length=20)
+        assert result.success
+        result2 = TTMf.forecast_in_forecast_result(self._data(N=2000), "ts", ["y"], prediction_length=90)
+        assert result2.success
+        assert result.metadata["model_revision"] != result2.metadata["model_revision"], "model revision should change."
