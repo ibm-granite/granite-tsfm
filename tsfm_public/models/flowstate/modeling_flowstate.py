@@ -961,9 +961,13 @@ class FlowStateForPrediction(FlowStatePreTrainedModel):
             model_output.last_hidden_state, prediction_length
         )
 
-        quantiles = torch.quantile(
-            model_output.last_hidden_state, torch.tensor(self.config.quantiles).to(past_values.device), 1
-        ).transpose(0, 1)
+        # The decoder already predicts quantiles. Correct crossings without interpolating its values.
+        quantiles = model_output.last_hidden_state.sort(dim=1).values
+        levels = self.config.quantiles
+        if list(levels) != sorted(levels):
+            # Return channels in the configured order, also used by the point forecast below.
+            level_order = torch.tensor(levels, dtype=torch.float64, device="cpu").argsort(stable=True)
+            quantiles = quantiles.index_select(1, level_order.argsort().to(quantiles.device))
         point_predictions = self._transform_quantiles_to(quantiles, prediction_type)
         loss_val = None
 
