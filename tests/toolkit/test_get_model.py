@@ -6,7 +6,8 @@
 import numpy as np
 import pytest
 
-from tsfm_public.toolkit.get_model import get_model
+from tsfm_public.models.tinytimemixer import TinyTimeMixerForDecomposedPrediction, TinyTimeMixerForPrediction
+from tsfm_public.toolkit.get_model import get_model, load_pretrained_ttm
 
 
 def test_granite_r1_models():
@@ -775,3 +776,46 @@ def test_invalid_model_path():
             model_path="evil_ibm/TTM",
             return_model_key=False,
         )
+
+
+class TestLoadTTM:
+    def test_load_pretrained_ttm_r3main(self):
+        model = load_pretrained_ttm("ibm-granite/granite-timeseries-ttm-r3")
+        assert model is not None, "Model should be loaded"
+        assert isinstance(model, TinyTimeMixerForDecomposedPrediction)
+
+    def test_load_pretrained_ttm_r3lite(self):
+        rev = "2048-96-lite-r3"
+        model = load_pretrained_ttm("ibm-granite/granite-timeseries-ttm-r3", revision=rev)
+        assert model is not None, "Model should be loaded"
+        assert isinstance(model, TinyTimeMixerForPrediction)
+        assert self._ttm_model_config_matches_revision(model, rev)
+
+    def test_load_pretrained_ttm_r3dec(self):
+        rev = "512-48-dec-512-r3"
+        model = load_pretrained_ttm("ibm-granite/granite-timeseries-ttm-r3", revision=rev)
+        assert model is not None, "Model should be loaded"
+        assert isinstance(model, TinyTimeMixerForDecomposedPrediction)
+        assert self._ttm_model_config_matches_revision(model, rev)
+
+    def test_load_pretrained_ttm_r2main(self):
+        model = load_pretrained_ttm("ibm-granite/granite-timeseries-ttm-r2")
+        assert model is not None, "Model should be loaded"
+        assert isinstance(model, TinyTimeMixerForPrediction)
+
+    def test_load_local_ttm(self):
+        """Should load a local TTM checkpoint even if the path doesn't use public naming conventions."""
+        assert False, "ToDo"
+
+    def _ttm_model_config_matches_revision(self, model, revision: str) -> bool:
+        """Helper check that a TTM model's config matches the revision."""
+        ctx_len = int(revision.split("-")[0])
+        pred_len = int(revision.split("-")[1])
+
+        assert model.config.context_length == ctx_len, "Context lengths should match"
+        assert model.config.prediction_length == pred_len, "Prediction lengths should match"
+
+        if "-dec-" in revision:
+            assert model.config.decompose, "decompose flag should be true"
+
+        return True
