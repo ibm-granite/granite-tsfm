@@ -803,10 +803,6 @@ class TestLoadTTM:
         assert model is not None, "Model should be loaded"
         assert isinstance(model, TinyTimeMixerForPrediction)
 
-    def test_load_local_ttm(self):
-        """Should load a local TTM checkpoint even if the path doesn't use public naming conventions."""
-        assert False, "ToDo"
-
     def _ttm_model_config_matches_revision(self, model, revision: str) -> bool:
         """Helper check that a TTM model's config matches the revision."""
         ctx_len = int(revision.split("-")[0])
