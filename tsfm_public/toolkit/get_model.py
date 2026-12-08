@@ -5,13 +5,14 @@
 import enum
 import logging
 import os
+import warnings
 from importlib import resources
 from pathlib import Path
 from typing import Optional, Union
 
 import numpy as np
 import yaml
-from transformers import PreTrainedModel
+from transformers import AutoConfig, PreTrainedModel
 
 from tsfm_public.models.tinytimemixer import (
     TinyTimeMixerConfig,
@@ -552,22 +553,12 @@ def get_model(
                 f"Model path {model_path} is not a valid local path, loading of arbitrary remote models is not permitted."
             )
 
-        # if (model_path_type == 0 and Path(model_path).is_dir()) or model_path_type != 0:
         # Load model
-        if "-dec-" in ttm_model_revision and model_path_type in [0, 4]:
-            model = TinyTimeMixerForDecomposedPrediction.from_pretrained(
-                model_path,
-                revision=ttm_model_revision,
-                prediction_filter_length=prediction_filter_length,
-                **kwargs,
-            )
-        else:
-            model = TinyTimeMixerForPrediction.from_pretrained(
-                model_path,
-                revision=ttm_model_revision,
-                prediction_filter_length=prediction_filter_length,
-                **kwargs,
-            )
+        model = load_pretrained_ttm(
+            model_name_or_path=model_path,
+            revision=ttm_model_revision,
+            prediction_filter_length=prediction_filter_length,
+        )
 
         LOGGER.info(f"Model loaded successfully from {model_path}, revision = {ttm_model_revision}.")
         LOGGER.info(
@@ -756,3 +747,37 @@ def _select_ttm_r3_revision_direct(
 
     best = min(candidates, key=_score)
     return best["key"]
+
+
+def load_pretrained_ttm(model_name_or_path, revision: str = "main", prediction_filter_length=None):
+    """Load pretrained TTM model using correct class."""
+
+    # Confirm we're looking for a TTM model
+    if check_ttm_model_path(model_name_or_path) == 0:
+        msg = "Unregistered model_name_or_path. This function is for TTM models. Please double check returned model class."
+        warnings.warn(msg)
+
+    config = AutoConfig.from_pretrained(pretrained_model_name_or_path=model_name_or_path, revision=revision)
+
+    if config.architectures is None:
+        # architectures not provided in config, check decompose flag
+        if config.decompose:
+            model_class = TinyTimeMixerForDecomposedPrediction
+        else:
+            model_class = TinyTimeMixerForPrediction
+    else:
+        # examine architectures to select model_class
+        model_class_name = config.architectures[0]  # do we expect longer lists?
+        if model_class_name == TinyTimeMixerForPrediction.__name__:
+            model_class = TinyTimeMixerForPrediction
+        elif model_class_name == TinyTimeMixerForDecomposedPrediction.__name__:
+            model_class = TinyTimeMixerForDecomposedPrediction
+        else:
+            msg = f"Unsupported TTM class: {model_class_name}"
+            raise RuntimeError(msg)
+
+    return model_class.from_pretrained(
+        pretrained_model_name_or_path=model_name_or_path,
+        revision=revision,
+        prediction_filter_length=prediction_filter_length,
+    )
