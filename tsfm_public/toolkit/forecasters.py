@@ -355,7 +355,6 @@ class FlowStateDataFramePipelineForecaster(DataFramePipelineForecaster):
 
 
 class TinyTimeMixerDataFramePipelineForecaster(DataFramePipelineForecaster):
-    
     release_map = TTMRegistry.release_paths()
     revision_map = TTMRegistry.revision_paths()
     quantile_support_map = TTMRegistry.quantile_support()
