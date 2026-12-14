@@ -775,3 +775,34 @@ def test_invalid_model_path():
             model_path="evil_ibm/TTM",
             return_model_key=False,
         )
+
+
+@pytest.mark.parametrize("use_lite", [False, True])
+@pytest.mark.parametrize("fl", [1, 5])
+@pytest.mark.parametrize(
+    "cl, expected",
+    [
+        (512, "512-30-dec-90-r3"),
+        (768, "768-48-dec-512-r3"),
+        (1024, "1024-48-dec-512-r3"),
+        (1536, "1536-96-r3"),
+        (2048, "2048-96-r3"),
+        (2560, "2560-96-r3"),
+        (3072, "3072-96-r3"),
+    ],
+)
+def test_r3_direct_prefers_longer_context(cl, fl, expected, use_lite):
+    model_key = get_model(
+        "ibm-research/ttm-r3",
+        context_length=cl,
+        prediction_length=fl,
+        prefer_known_mappings=False,
+        prefer_longer_context=True,
+        use_lite=use_lite,
+        return_model_key=True,
+    )
+
+    if use_lite:
+        expected = expected.replace("-r3", "-lite-r3")
+
+    assert model_key == expected
