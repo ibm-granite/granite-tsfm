@@ -743,6 +743,17 @@ def _select_ttm_r3_revision_direct(
 
         decomposed_penalty = 0 if (prediction_length <= 336 and is_dec) else 1
 
+        if prefer_longer_context and feasible_context_and_horizon:
+            return (
+                horizon_shortfall,
+                context_over,
+                context_fit_penalty,
+                exact_horizon_penalty,
+                horizon_over,
+                decomposed_penalty,
+                context_tiebreak,
+                p,
+            )
         return (
             horizon_shortfall,
             exact_horizon_penalty,
