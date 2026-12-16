@@ -815,3 +815,13 @@ class TestLoadTTM:
             assert model.config.decompose, "decompose flag should be true"
 
         return True
+
+    def test_pass_kwargs(self):
+        """**kwargs pass to .from_pretrained() on model load"""
+
+        # torch_dtype as an example kwarg
+        target_dtype = "float16"
+
+        model = load_pretrained_ttm("ibm-granite/granite-timeseries-ttm-r3", torch_dtype=target_dtype)
+
+        assert str(model.dtype) == "torch." + target_dtype

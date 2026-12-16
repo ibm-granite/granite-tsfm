@@ -749,8 +749,16 @@ def _select_ttm_r3_revision_direct(
     return best["key"]
 
 
-def load_pretrained_ttm(model_name_or_path, revision: str = "main", prediction_filter_length=None):
-    """Load pretrained TTM model using correct class."""
+def load_pretrained_ttm(model_name_or_path, revision: str = "main", prediction_filter_length: int = None, **kwargs):
+    """Load pretrained TTM model using correct class.
+
+    Args:
+        model_name_or_path (str): HuggingFace model card path or local model
+            path (Ex. ibm-granite/granite-timeseries-ttm-r3)
+        revision (str)  : Model revision to load from HF hub, defaults to `main`
+        prediction_filter_length (int) : passed to .from_pretrained() at model load
+        **kwargs : passed to .from_pretrained() at model load
+    """
 
     # Confirm we're looking for a TTM model
     if check_ttm_model_path(model_name_or_path) == 0:
@@ -780,4 +788,5 @@ def load_pretrained_ttm(model_name_or_path, revision: str = "main", prediction_f
         pretrained_model_name_or_path=model_name_or_path,
         revision=revision,
         prediction_filter_length=prediction_filter_length,
+        **kwargs,
     )
