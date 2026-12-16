@@ -17,10 +17,10 @@ from tsfm_public import (
     PatchTSTFMForPrediction,
     TimeSeriesForecastingPipeline,
     TimeSeriesPreprocessor,
-    TinyTimeMixerForDecomposedPrediction,
-    TinyTimeMixerForPrediction,
     get_model,
 )
+from tsfm_public.toolkit.get_model import load_pretrained_ttm
+from tsfm_public.toolkit.ttm_registry import TTMRegistry
 
 
 logger = logging.getLogger(__name__)
@@ -355,27 +355,75 @@ class FlowStateDataFramePipelineForecaster(DataFramePipelineForecaster):
 
 
 class TinyTimeMixerDataFramePipelineForecaster(DataFramePipelineForecaster):
+    release_map = TTMRegistry.release_paths()
+    revision_map = TTMRegistry.revision_paths()
+    quantile_support_map = TTMRegistry.quantile_support()
+
     def __init__(
         self,
-        model_checkpoint: str = "ibm-granite/granite-timeseries-ttm-r3",
+        ttm_release: str = None,
+        model_checkpoint: str = None,
         model_revision: str = None,
         device: str = None,
     ):
-        self.model_checkpoint = model_checkpoint
-        self.model_revision = model_revision
+        """Create a TinyTimeMixerDataFramePipelineForecaster
 
-        # Without an explicit revision, defer loading until __call__ knows the
-        # requested context and prediction lengths and can select a TTM revision.
-        if model_revision is not None:
-            model_class = (
-                TinyTimeMixerForDecomposedPrediction if "-dec-" in model_revision else TinyTimeMixerForPrediction
-            )
-            model = model_class.from_pretrained(
-                self.model_checkpoint,
-                revision=model_revision,
-            )
+        There are many different TTM models. This forecaster either (a) selects the
+        best model from a particular release; or, (b) uses the model specified by the
+        user. Specify the model by  providing the model_checkpoint aka path
+        and/or the model revision.  Where a model is not specified, a suitable model is
+        chosen at inference time from the latest release.
+
+
+        args:
+            ttm_release : which release of TTMs to use when selecting models dyamically, uses the latest release if no other input is provided.
+            model_checkpoint : name or path of model to use
+            model_revision:str  : specify a particular TTM to use
+            device - for torch model
+        """
+        # arg checking
+        #  checkpoint and revision take precdence over release.
+        if (ttm_release is not None) and (model_checkpoint is not None):
+            msg = "Provide either ttm_release or model_checkpoint, not both. Provide the release for dynamic model selection or the checkpoint to fix the model."
+            raise ValueError(msg)
+
+        if (ttm_release is not None) and (model_revision is not None):
+            msg = "Provide either ttm_release or model_revision, not both. Provide the release for dynamic model selection or the revision to fix the model."
+            raise ValueError(msg)
+
+        if ttm_release:
+            if ttm_release not in self.release_map.keys():
+                msg = f"Release {ttm_release} is not supported. Must be one of: {str(self.release_map.keys())}"
+                raise ValueError(msg)
+            else:
+                self.ttm_release = ttm_release
+        else:
+            # ttm_release not provided
+            if (model_checkpoint is None) and (model_revision is None):
+                # we got no info, use r3
+                self.ttm_release = "r3"
+
+        if model_revision and (model_checkpoint is None):
+            # see if we have the path to load model just from the revision
+            if model_revision not in self.revision_map.keys():
+                msg = f"Revision {model_revision} is not supported. Must be one of: {str(self.revision_map.keys())}"
+                raise ValueError(msg)
+
+        self.model_revision = model_revision  # provided in ForecastResult
+        self.model_checkpoint = model_checkpoint  # provided in ForecastResult
+
+        # Without an explicit checkpoint or revision, defer loading until __call__ knows the
+        # requested context and prediction lengths and can select a TTM.
+        if model_checkpoint is not None:
+            model = load_pretrained_ttm(model_name_or_path=model_checkpoint, revision=model_revision)
+            self._FIXED_MODEL = True
+        elif model_revision is not None:
+            path = self.revision_map[model_revision]
+            model = load_pretrained_ttm(model_name_or_path=path, revision=model_revision)
+            self._FIXED_MODEL = True
         else:
             model = None
+            self._FIXED_MODEL = False
 
         super().__init__(model=model, device=device)
 
@@ -394,7 +442,7 @@ class TinyTimeMixerDataFramePipelineForecaster(DataFramePipelineForecaster):
     ) -> pd.DataFrame:
         """Run inference and return the raw forecast DataFrame.
 
-        Uses the model_revision supplied at construction when specified. Otherwise,
+        Uses the model_checkpoint and/or model_revision supplied at construction, when specified. Otherwise,
         selects a TTM revision for the requested lengths on each call.
 
         Args:
@@ -421,9 +469,10 @@ class TinyTimeMixerDataFramePipelineForecaster(DataFramePipelineForecaster):
         else:
             requested_context_length_or_data_length = context_length
 
-        if self.model_revision is None:
-            model_key = get_model(
-                model_path=self.model_checkpoint,
+        if not self._FIXED_MODEL:
+            checkpoint = self.release_map[self.ttm_release]
+            key = get_model(
+                model_path=checkpoint,
                 model_name="ttm",
                 context_length=requested_context_length_or_data_length,
                 prediction_length=prediction_length,
@@ -431,10 +480,13 @@ class TinyTimeMixerDataFramePipelineForecaster(DataFramePipelineForecaster):
                 prefer_known_mappings=False,
             )
 
-            self.ttm_model_key = model_key
-
-            model_class = TinyTimeMixerForDecomposedPrediction if "-dec-" in model_key else TinyTimeMixerForPrediction
-            self.model = model_class.from_pretrained(self.model_checkpoint, revision=model_key)
+            if key != self.model_revision:
+                # different key than last inference, load the model.
+                self.model_checkpoint = checkpoint
+                self.model_revision = TTMRegistry.revision(
+                    key=key, family="ibm-granite-models"
+                )  # key not always same as the revision
+                self.model = load_pretrained_ttm(model_name_or_path=checkpoint, revision=self.model_revision)
 
         # Store context length and prediction length of TTM model
         self._ttm_model_context_length = self.model.config.context_length
@@ -468,6 +520,9 @@ class TinyTimeMixerDataFramePipelineForecaster(DataFramePipelineForecaster):
         )
         tsp.train(data)
 
+        # ignore quantile levels if unsupported
+        qlevs = self._check_quantile_support(quantile_levels)
+
         fpipe = TimeSeriesForecastingPipeline(
             model=self.model,
             id_columns=id_columns,
@@ -479,7 +534,7 @@ class TinyTimeMixerDataFramePipelineForecaster(DataFramePipelineForecaster):
             batch_size=batch_size,
             impute_method=None,
             device=self.device,
-            quantile_levels=quantile_levels,
+            quantile_levels=qlevs,
             feature_extractor=tsp,
         )
 
@@ -516,6 +571,9 @@ class TinyTimeMixerDataFramePipelineForecaster(DataFramePipelineForecaster):
         scaling: bool = False,
         scaler_type: str = "standard",
     ) -> ForecastResult:
+        # ignore quantile levels if unsupported
+        qlevs = self._check_quantile_support(quantile_levels)
+
         forecast = self.__call__(
             data=data,
             timestamp_column=timestamp_column,
@@ -523,14 +581,14 @@ class TinyTimeMixerDataFramePipelineForecaster(DataFramePipelineForecaster):
             context_length=context_length,
             prediction_length=prediction_length,
             id_columns=id_columns,
-            quantile_levels=quantile_levels,
+            quantile_levels=qlevs,
             batch_size=batch_size,
             scaling=scaling,
             scaler_type=scaler_type,
         )
 
         predicted_list, actuals_list, predicted_quantiles_list, error_msg = _extract_predictions_and_actuals(
-            forecast, target_columns, quantile_levels=quantile_levels
+            forecast, target_columns, quantile_levels=qlevs
         )
 
         if error_msg:
@@ -553,7 +611,7 @@ class TinyTimeMixerDataFramePipelineForecaster(DataFramePipelineForecaster):
                 "model_type": str(self.model.__class__),
                 "context_length": context_length,
                 "prediction_length": prediction_length,
-                "quantile_levels": quantile_levels,
+                "quantile_levels": qlevs,
                 "n_targets": len(target_columns),
                 "n_samples": len(predicted_list) if predicted_list else 0,
                 "device": self.device,
@@ -598,6 +656,24 @@ class TinyTimeMixerDataFramePipelineForecaster(DataFramePipelineForecaster):
             raise ForecastHasNA()
 
         return np.array(forecast.predicted_quantiles)
+
+    def _check_quantile_support(self, quantile_levels: list):
+        """See if this TTM supports quantile levels. If not, updates levels to None"""
+        try:
+            this_release = self.ttm_release
+        except AttributeError:
+            try:
+                this_release = TTMRegistry.release_from(self.model_checkpoint)
+            except AttributeError:
+                this_release = TTMRegistry.release_from(self.model_revision)
+
+        release_supports_quantiles = self.quantile_support_map[this_release]
+        if release_supports_quantiles:
+            qlevs = quantile_levels
+        else:
+            qlevs = []
+
+        return qlevs
 
 
 def _extract_predictions_and_actuals(
