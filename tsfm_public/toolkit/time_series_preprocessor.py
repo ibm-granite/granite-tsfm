@@ -658,6 +658,10 @@ class TimeSeriesPreprocessor(TimeSeriesProcessorBase):
             # lastly try to map the timedelta to a frequency string
             token_name_td = pd._libs.tslibs.timedeltas.Timedelta(token_name)
             token_name_offs = to_offset(token_name_td).freqstr
+            # pandas>=3 expresses whole days in hours ("24h"), keep the day based string
+            days, remainder = divmod(token_name_td, pd.Timedelta(days=1))
+            if days > 0 and not remainder:
+                token_name_offs = "D" if days == 1 else f"{days}D"
             token = self.frequency_mapping.get(token_name_offs, None)
             if token is not None:
                 return token

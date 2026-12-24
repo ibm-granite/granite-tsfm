@@ -628,6 +628,13 @@ def test_get_datasets_with_frequency_token(ts_data):
 
     assert train[0]["freq_token"] == DEFAULT_FREQUENCY_MAPPING["d"]
 
+    # frequency estimated from the daily timestamps
+    tsp = TimeSeriesPreprocessor(timestamp_column="timestamp", prediction_length=2, context_length=5)
+
+    train, _, _ = get_datasets(tsp, ts_data, split_config={"train": 0.7, "test": 0.2}, use_frequency_token=True)
+
+    assert train[0]["freq_token"] == DEFAULT_FREQUENCY_MAPPING["d"]
+
 
 def test_masking_specification(ts_data):
     ts_data = ts_data.drop(columns=["id", "id2"])
@@ -653,6 +660,8 @@ def test_get_frequency_token():
     assert tsp.get_frequency_token("0 days 01:00:00") == DEFAULT_FREQUENCY_MAPPING["h"]
     assert tsp.get_frequency_token("H") == DEFAULT_FREQUENCY_MAPPING["h"]
     assert tsp.get_frequency_token("1H") == DEFAULT_FREQUENCY_MAPPING["h"]
+    assert tsp.get_frequency_token("1 days 00:00:00") == DEFAULT_FREQUENCY_MAPPING["d"]
+    assert tsp.get_frequency_token("1 days 12:00:00") == DEFAULT_FREQUENCY_MAPPING["oov"]
 
 
 def test_id_columns_and_scaling_id_columns(ts_data_runs):
