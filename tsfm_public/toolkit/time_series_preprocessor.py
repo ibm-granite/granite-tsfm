@@ -111,7 +111,8 @@ class PowerTransformer(PowerTransformer_, SKLearnFeatureExtractionBase):
         Special case of PowerTransformer since it can contain a standard scaler
         """
 
-        state = super().to_dict()
+        # copy, so that the transformer itself keeps its fitted scaler
+        state = dict(super().to_dict())
 
         if "_scaler" in state:
             state["_scaler"] = state["_scaler"].__getstate__()
@@ -125,8 +126,8 @@ class PowerTransformer(PowerTransformer_, SKLearnFeatureExtractionBase):
         """
 
         if "_scaler" in feature_extractor_dict:
-            state = feature_extractor_dict["_scaler"]
-            feature_extractor_dict["_scaler"] = StandardScaler().__setstate__(state)
+            scaler = StandardScaler.from_dict(feature_extractor_dict["_scaler"])
+            feature_extractor_dict = {**feature_extractor_dict, "_scaler": scaler}
 
         t = cls()
         t.__setstate__(feature_extractor_dict)
@@ -284,11 +285,11 @@ class TimeSeriesProcessorBase(BaseProcessor):
             if not key_types:
                 return key
 
-            key = json.loads(key)
-            if isinstance(key, (Tuple, List)):
-                return tuple([STRING_TO_TYPE[k_type](k_item) for k_item, k_type in zip(key, key_types)])
-            else:
+            # only the keys of multiple ID columns are saved as a JSON list
+            if len(key_types) == 1:
                 return STRING_TO_TYPE[key_types[0]](key)
+
+            return tuple([STRING_TO_TYPE[k_type](k_item) for k_item, k_type in zip(json.loads(key), key_types)])
 
         scaler_params = feature_extractor_dict.get("scaler_dict", None)
         if scaler_params is not None:
