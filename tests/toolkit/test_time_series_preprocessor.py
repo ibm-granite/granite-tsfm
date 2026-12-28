@@ -58,6 +58,10 @@ def test_power_scaler(sample_data):
 
     assert PowerTransformer.from_dict(state).to_dict() == state
 
+    # both the original and the restored scaler still transform the data
+    np.testing.assert_allclose(scaler.transform(sample_data[columns]), result)
+    np.testing.assert_allclose(PowerTransformer.from_dict(state).transform(sample_data[columns]), result)
+
 
 def test_ordinal_encoder(sample_data):
     encoder = OrdinalEncoder()
@@ -847,3 +851,31 @@ def test_time_series_preprocessor_serializes(ts_data_runs):
         tsp.save_pretrained(d)
         new_tsp = TimeSeriesPreprocessor.from_pretrained(d)
         assert new_tsp.target_scaler_dict.keys() == tsp.target_scaler_dict.keys()
+
+
+@pytest.mark.parametrize("scaler_type", ["standard", "minmax", "power"])
+@pytest.mark.parametrize("ids", [["A", "B", "C"], ["007", "1e3", "1.10"], [1, 2, 3]])
+def test_time_series_preprocessor_single_id_restores_scalers(ts_data, scaler_type, ids):
+    df = ts_data.copy()
+    df["id"] = list(nreps(ids, 50))
+
+    tsp = TimeSeriesPreprocessor(
+        timestamp_column="timestamp",
+        prediction_length=2,
+        context_length=5,
+        id_columns=["id"],
+        target_columns=["value1"],
+        control_columns=["value2"],
+        scaling=True,
+        scaler_type=scaler_type,
+    )
+    tsp.train(df)
+    expected = tsp.preprocess(df)
+
+    with tempfile.TemporaryDirectory() as d:
+        tsp.save_pretrained(d)
+        new_tsp = TimeSeriesPreprocessor.from_pretrained(d)
+
+    assert new_tsp.target_scaler_dict.keys() == tsp.target_scaler_dict.keys()
+    pd.testing.assert_frame_equal(new_tsp.preprocess(df), expected)
+    pd.testing.assert_frame_equal(new_tsp.inverse_scale_targets(expected), tsp.inverse_scale_targets(expected))
