@@ -37,6 +37,22 @@ class TestEnsembleForecastResult(unittest.TestCase):
                 self.assertIsNone(result.actuals)
                 self.assertIsNone(result.cutoff_dates)
 
+    def test_unsorted_levels_preserve_quantiles_and_median(self):
+        levels = [0.1, 0.25, 0.5, 0.75, 0.9]
+        predictions = np.array([[0, 4], [1, 5], [2, 7], [3, 9], [10, 10]], dtype=float).reshape(1, 1, 1, 5, 2)
+        order = [2, 3, 1, 0, 4]
+        shuffled_levels = [levels[i] for i in order]
+
+        for aggregate in (aggregate_vincent, aggregate_iqr_weighted):
+            with self.subTest(method=aggregate.__name__):
+                expected = aggregate(predictions, levels)
+                result = aggregate(predictions[..., order, :], shuffled_levels)
+                self.assertEqual(result.metadata["quantile_levels"], shuffled_levels)
+                np.testing.assert_allclose(result.predicted, expected.predicted)
+                np.testing.assert_allclose(
+                    result.predicted_quantiles, np.asarray(expected.predicted_quantiles)[..., order]
+                )
+
     def test_validation_failures_use_shared_result(self):
         for aggregate in self.aggregators:
             with self.subTest(method=aggregate.__name__):
