@@ -276,7 +276,9 @@ def aggregate_vincent(
             isotonic_predictions[i] = ir.fit_transform(sorted_quantile_levels, ensemble_aggregation[i])
 
     # Reshape back to original leading dimensions
-    aggregated_predictions = isotonic_predictions.reshape(*leading_dims, n_quantiles)
+    aggregated_predictions = _restore_quantile_order(isotonic_predictions, sorted_indices).reshape(
+        *leading_dims, n_quantiles
+    )
 
     result = _build_ensemble_result(
         aggregated_predictions=aggregated_predictions,
@@ -330,6 +332,13 @@ def _validate_ensemble_inputs(
             return False, f"Weights must have length {n_models} (n_models), got {weights.shape[0]}"
 
     return True, "Ensemble input validation succeeded."
+
+
+def _restore_quantile_order(values: np.ndarray, sorted_indices: np.ndarray) -> np.ndarray:
+    """Undo the sort used for isotonic regression before looking up the median."""
+    if np.array_equal(sorted_indices, np.arange(len(sorted_indices))):
+        return values
+    return np.take(values, np.argsort(sorted_indices), axis=-1)
 
 
 def _build_ensemble_result(aggregated_predictions, quantile_levels, weights, method: str, msg: str, n_models: int):
@@ -444,8 +453,8 @@ def aggregate_iqr_weighted(
     # 1. Identify lower / upper quantile indices for IQR
     lower_candidates = quantile_arr[quantile_arr <= 0.25]
     upper_candidates = quantile_arr[quantile_arr >= 0.75]
-    lower_q = lower_candidates[-1] if len(lower_candidates) > 0 else quantile_arr[0]
-    upper_q = upper_candidates[0] if len(upper_candidates) > 0 else quantile_arr[-1]
+    lower_q = lower_candidates.max() if lower_candidates.size else quantile_arr.min()
+    upper_q = upper_candidates.min() if upper_candidates.size else quantile_arr.max()
     lower_idx = int(np.argmin(np.abs(quantile_arr - lower_q)))
     upper_idx = int(np.argmin(np.abs(quantile_arr - upper_q)))
 
@@ -500,7 +509,7 @@ def aggregate_iqr_weighted(
         for i in non_monotonic:
             isotonic_flat[i] = ir.fit_transform(sorted_quantile_levels, flat[i])
 
-    aggregated_predictions = isotonic_flat.reshape(*leading_dims, n_quantiles)
+    aggregated_predictions = _restore_quantile_order(isotonic_flat, sorted_indices).reshape(*leading_dims, n_quantiles)
 
     return _build_ensemble_result(
         aggregated_predictions=aggregated_predictions,
