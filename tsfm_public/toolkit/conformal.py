@@ -508,7 +508,7 @@ class PostHocProbabilisticProcessor(BaseProcessor):
 
                     ix_q += 1
             if self.method == PostHocProbabilisticMethod.GAUSSIAN.value:
-                y_test_prob_pred[idx, ...] = model.predict(y_test_pred_g)
+                y_test_prob_pred[idx, ...] = model.predict(y_test_pred_g, quantiles=quantiles)
 
         return y_test_prob_pred
 
@@ -558,7 +558,11 @@ class PostHocProbabilisticProcessor(BaseProcessor):
                 if timestamps is not None:
                     timestamps_g = timestamps[idx]
 
-                self.model.update(y_gt=y_gt_g, y_pred=y_pred_g, X=X_g, timestamps=timestamps_g)
+                model = self.model[tuple(g)]
+                if self.method == PostHocProbabilisticMethod.CONFORMAL.value:
+                    model.update(y_gt=y_gt_g, y_pred=y_pred_g, X=X_g, timestamps=timestamps_g)
+                if self.method == PostHocProbabilisticMethod.GAUSSIAN.value:
+                    model.update(y_gt=y_gt_g, y_pred=y_pred_g)
 
         return self
 
@@ -841,7 +845,8 @@ class PostHocGaussian:
         """
         errors = y_gt - y_pred
         self.errors = np.concatenate([self.errors, errors], axis=0)
-        self.errors = self.errors[-self.window_size :]
+        if self.window_size is not None:
+            self.errors = self.errors[-self.window_size :]
         self.variance = np.sum(self.errors**2, axis=0) / (len(self.errors) - 1)
 
     def predict(self, y_test_pred: np.ndarray, quantiles=[]):
