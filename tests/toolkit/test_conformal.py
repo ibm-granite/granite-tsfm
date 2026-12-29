@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import torch
+from scipy.stats import norm
 
 from tsfm_public.models.tinytimemixer import TinyTimeMixerConfig, TinyTimeMixerForPrediction
 from tsfm_public.toolkit.conformal import (
@@ -767,6 +768,58 @@ def test_posthoc_probabilistic_processor_with_id_columns(id_columns, input_type)
 
                 else:
                     assert type(p_new.model) is type(p.model)
+
+
+@pytest.mark.parametrize(
+    "method", [PostHocProbabilisticMethod.CONFORMAL.value, PostHocProbabilisticMethod.GAUSSIAN.value]
+)
+def test_posthoc_probabilistic_processor_grouped_update(method):
+    """Updating a multi-series processor should match updating one processor per series."""
+    rng = np.random.default_rng(0)
+    window_size, quantiles = 20, [0.1, 0.5, 0.9]
+    groups = ["a", "b"]
+    y_cal_pred, y_new_pred = np.zeros((2 * window_size, 3, 2)), np.zeros((10, 3, 2))
+    y_cal_gt, y_new_gt = rng.normal(size=y_cal_pred.shape), rng.normal(scale=10, size=y_new_pred.shape)
+    ids_cal, ids_new = np.repeat(groups, window_size)[:, None], np.repeat(groups, 5)[:, None]
+
+    p = PostHocProbabilisticProcessor(window_size=window_size, quantiles=quantiles, method=method)
+    p.train(y_cal_gt=y_cal_gt, y_cal_pred=y_cal_pred, id_column_values=ids_cal)
+    p.update(y_gt=y_new_gt, y_pred=y_new_pred, id_column_values=ids_new)
+    y_prob = p.predict(y_new_pred, id_column_values=ids_new)
+
+    assert set(p.model) == {(g,) for g in groups}
+    for g in groups:
+        cal, new = ids_cal[:, 0] == g, ids_new[:, 0] == g
+        single = PostHocProbabilisticProcessor(window_size=window_size, quantiles=quantiles, method=method)
+        single.train(y_cal_gt=y_cal_gt[cal], y_cal_pred=y_cal_pred[cal])
+        single.update(y_gt=y_new_gt[new], y_pred=y_new_pred[new])
+        np.testing.assert_allclose(y_prob[new], single.predict(y_new_pred[new]))
+
+
+def test_posthoc_gaussian_requested_quantiles():
+    """Quantiles passed to predict should take precedence over the ones set at construction."""
+    y_pred = np.zeros((50, 2, 1))
+    y_gt = np.random.default_rng(0).normal(size=y_pred.shape)
+    p = PostHocProbabilisticProcessor(
+        window_size=50, quantiles=[0.1, 0.5, 0.9], method=PostHocProbabilisticMethod.GAUSSIAN.value
+    )
+    p.train(y_cal_gt=y_gt, y_cal_pred=y_pred)
+
+    std = np.sqrt(p.model.variance)
+    for quantiles in ([0.05, 0.5, 0.95], [0.25, 0.75]):
+        y_prob = p.predict(y_pred[:1], quantiles=quantiles)
+        np.testing.assert_allclose(y_prob[0], std[..., None] * norm.ppf(quantiles))
+
+
+def test_posthoc_gaussian_update_without_window_size():
+    """With window_size=None all residuals are kept."""
+    y_pred = np.zeros((50, 2, 1))
+    y_gt = np.random.default_rng(0).normal(size=y_pred.shape)
+    p = PostHocProbabilisticProcessor(quantiles=[0.1, 0.5, 0.9], method=PostHocProbabilisticMethod.GAUSSIAN.value)
+    p.train(y_cal_gt=y_gt[:30], y_cal_pred=y_pred[:30])
+    p.update(y_gt=y_gt[30:], y_pred=y_pred[30:])
+
+    np.testing.assert_allclose(p.model.variance, np.sum(y_gt**2, axis=0) / 49)
 
 
 # if __name__ == "__main__":
